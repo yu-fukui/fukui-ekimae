@@ -29,6 +29,17 @@ class ComposeTest(unittest.TestCase):
         items = compose.compose(date(2026, 10, 10), shops, {"seen": [], "pr_last": {}}, manual=2)
         self.assertEqual([i["scheduled_at"][11:16] for i in items], ["14:30", "19:30"])
 
+    def test_fact_goes_first_line_and_is_preferred(self):
+        old = compose.SHOP_FACTS
+        compose.SHOP_FACTS = {"b": {"slug": "b", "fact": "公式にある意外な事実。", "url": "https://example.com/"}}
+        try:
+            shops = [shop("a", instagram="a_ig"), shop("b", instagram="b_ig"), shop("c", instagram="c_ig")]
+            items = compose.compose(date(2026, 12, 8), shops, {"seen": [], "pr_last": {}})
+            lunch = [i for i in items if i["scheduled_at"][11:16] == "11:30"][0]["text"]
+            self.assertTrue(lunch.startswith("公式にある意外な事実。"))
+        finally:
+            compose.SHOP_FACTS = old
+
     def test_paid_shop_gets_pr_once_per_30_days(self):
         shops = [shop("a", instagram="a_ig"), shop("p", is_paid=True, catch="駅前の老舗"), shop("n", "night", "バー", instagram="n_ig")]
         featured = {"seen": [], "pr_last": {}}

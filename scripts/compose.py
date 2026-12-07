@@ -33,6 +33,24 @@ ROOT = Path(__file__).resolve().parent.parent
 QUEUE = ROOT / "posts/queue.jsonl"
 FEATURED = ROOT / "state/featured.json"
 LOCAL_DATA = ROOT / "docs/data/shops.json"
+# お店の公式にある「意外な事実」の帳面（統括 12/7：お店紹介の1行目にする）。運用部・福井が公式で確かめて足す。
+# 1行1軒の JSON：{"slug": "...", "fact": "1行目に置く一文", "url": "出典（お店の公式）のURL", "checked": "YYYY-MM-DD"}
+FACTS = ROOT / "posts/shop_facts.jsonl"
+
+
+def load_facts() -> dict[str, dict]:
+    if not FACTS.exists():
+        return {}
+    out = {}
+    for line in FACTS.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            f = json.loads(line)
+            if f.get("slug") and f.get("fact") and f.get("url"):
+                out[f["slug"]] = f
+    return out
+
+
+SHOP_FACTS = load_facts()
 TZ = ZoneInfo("Asia/Tokyo")
 # ワークフローでは vars.SITE_URL が未設定だと空文字で渡ってくるので、空でも既定の URL にする
 SITE = (os.environ.get("SITE_URL") or "https://ekimae.fukui-fukui.com/").rstrip("/") + "/"
@@ -134,6 +152,9 @@ def mitate(shop: dict) -> str:
 def lunch_text(shop: dict, lead: str = "お昼ごはんの候補") -> str:
     # 「きょう」と書くと、その日に開いているか確かめていないお店でも今日行けるように読めるので、日付に寄らない書き出しにする
     lines = [f"{lead}、{where(shop)}から。", "", f"🍴 {shop['name']}", f"{shop['genre']}"]
+    if (f := SHOP_FACTS.get(shop["slug"])):
+        # 事実帳にある店は、出典の事実を1行目に（「お昼ごはんの候補」などの書き出しは2行目へ）
+        lines = [f["fact"], "", f"{lead}、{where(shop)}の 🍴 {shop['name']}（{shop['genre']}）"]
     if mitate(shop):
         lines += ["", mitate(shop)]
     if mention(shop):
@@ -189,6 +210,8 @@ def pick(pool: list[dict], seen: set[str], rng: random.Random) -> dict | None:
     if not fresh:
         seen.difference_update(s["slug"] for s in pool)
         fresh = pool
+    # 事実帳にある店を先に（統括 12/7：1行目を公式の意外な事実にする形を2週間ためす）
+    fresh = [s for s in fresh if s["slug"] in SHOP_FACTS] or fresh
     own = [s for s in fresh if not s.get("instagram_shared")]
     return rng.choice(own or fresh)
 
