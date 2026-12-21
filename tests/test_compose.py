@@ -18,9 +18,11 @@ class ComposeTest(unittest.TestCase):
         shops = [shop("a", instagram="a_official"), shop("c", genre="カフェ・スイーツ", instagram="c_ig"), shop("b", genre="居酒屋", instagram="b_ig"),
                  shop("d", genre="イタリアン・フレンチ", instagram="d_ig"), shop("n", "night", "バー", instagram="n_bar")]
         items = compose.compose(date(2026, 10, 10), shops, {"seen": [], "pr_last": {}})
-        self.assertEqual([i["scheduled_at"][11:16] for i in items], ["11:30", "14:30", "18:30", "19:30"])
-        self.assertIn("https://www.instagram.com/a_official/", items[0]["text"])
-        self.assertNotIn("@a_official", items[0]["text"])
+        # 2026-10-10 は土曜：18:30 あり。11:30 の自動紹介はやめた（12/21）
+        self.assertEqual([i["scheduled_at"][11:16] for i in items], ["14:30", "18:30", "19:30"])
+        dinner = items[1]["text"]
+        self.assertIn("https://www.instagram.com/", dinner)
+        self.assertNotIn("@", dinner.split("https://")[0])
         self.assertFalse(any(i["scheduled_at"][11:16] == "20:30" for i in items))  # 20:30 の夜のお店はやめた（11/23）
 
     def test_manual_posts_keep_question_slot(self):
@@ -29,14 +31,26 @@ class ComposeTest(unittest.TestCase):
         items = compose.compose(date(2026, 10, 10), shops, {"seen": [], "pr_last": {}}, manual=2)
         self.assertEqual([i["scheduled_at"][11:16] for i in items], ["14:30", "19:30"])
 
-    def test_fact_goes_first_line_and_is_preferred(self):
+    def test_dinner_only_tue_thu_sat(self):
+        shops = [shop(str(i), instagram=f"ig{i}") for i in range(10)]
+        for d in range(21, 28):   # 2026-12-21 は月曜
+            hms = [i["scheduled_at"][11:16] for i in compose.compose(date(2026, 12, d), shops, {"seen": [], "pr_last": {}})]
+            self.assertNotIn("11:30", hms)
+            self.assertEqual("18:30" in hms, date(2026, 12, d).weekday() in (1, 3, 5))
+
+    def test_fact_goes_first_even_if_seen_but_only_once(self):
         old = compose.SHOP_FACTS
         compose.SHOP_FACTS = {"b": {"slug": "b", "fact": "公式にある意外な事実。", "url": "https://example.com/"}}
         try:
             shops = [shop("a", instagram="a_ig"), shop("b", instagram="b_ig"), shop("c", instagram="c_ig")]
-            items = compose.compose(date(2026, 12, 8), shops, {"seen": [], "pr_last": {}})
-            lunch = [i for i in items if i["scheduled_at"][11:16] == "11:30"][0]["text"]
-            self.assertTrue(lunch.startswith("公式にある意外な事実。"))
+            featured = {"seen": ["b"], "pr_last": {}, "facts_used": []}
+            items = compose.compose(date(2026, 12, 22), shops, featured)   # 火曜
+            dinner = [i for i in items if i["scheduled_at"][11:16] == "18:30"][0]["text"]
+            self.assertTrue(dinner.startswith("公式にある意外な事実。"))
+            self.assertEqual(featured["facts_used"], ["b"])
+            items = compose.compose(date(2026, 12, 24), shops, featured)   # 木曜：b は事実つきで出したので先にしない
+            dinner = [i for i in items if i["scheduled_at"][11:16] == "18:30"][0]["text"]
+            self.assertFalse(dinner.startswith("公式にある意外な事実。"))
         finally:
             compose.SHOP_FACTS = old
 
@@ -54,8 +68,9 @@ class ComposeTest(unittest.TestCase):
     def test_no_repeat_until_all_shown(self):
         shops = [shop(str(i), instagram=f"ig{i}") for i in range(3)] + [shop("n", "night", "バー", instagram="n_ig")]
         featured = {"seen": [], "pr_last": {}}
-        lunch = [compose.compose(date(2026, 10, d), shops, featured)[0]["text"] for d in (1, 2, 3)]
-        self.assertEqual(len(set(lunch)), 3)
+        # 10/1 木・10/3 土・10/6 火（18:30 のある日）
+        dinner = [[i for i in compose.compose(date(2026, 10, d), shops, featured) if i["scheduled_at"][11:16] == "18:30"][0]["text"] for d in (1, 3, 6)]
+        self.assertEqual(len(set(dinner)), 3)
 
     def test_only_shops_with_instagram(self):
         shops = [shop("noig"), shop("ig", instagram="ig_ok"), shop("n0", "night", "バー"), shop("n1", "night", "バー", instagram="bar_ok")]
@@ -68,10 +83,11 @@ class ComposeTest(unittest.TestCase):
     def test_shared_account_is_later_and_not_mentioned(self):
         shops = [shop("own", instagram="own_ig"), shop("chain", instagram="chain_hq", instagram_shared=True), shop("n", "night", "バー", instagram="n_ig")]
         featured = {"seen": [], "pr_last": {}}
-        items = compose.compose(date(2026, 10, 1), shops, featured)
-        # お昼は共通アカウントでない店が先。共通アカウントの店はあとの枠（晩ごはん）に回る
-        self.assertIn("店own", items[0]["text"])
-        later = "\n".join(i["text"] for i in items[1:])
+        # 共通アカウントでない店が先（10/1 木の 18:30）。共通アカウントの店は次の 18:30（10/3 土）に回る
+        first = "\n".join(i["text"] for i in compose.compose(date(2026, 10, 1), shops, featured))
+        self.assertIn("店own", first)
+        self.assertNotIn("店chain", first)
+        later = "\n".join(i["text"] for i in compose.compose(date(2026, 10, 3), shops, featured))
         self.assertIn("店chain", later)
         self.assertNotIn("chain_hq", later)
 

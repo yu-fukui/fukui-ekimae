@@ -210,8 +210,6 @@ def pick(pool: list[dict], seen: set[str], rng: random.Random) -> dict | None:
     if not fresh:
         seen.difference_update(s["slug"] for s in pool)
         fresh = pool
-    # 事実帳にある店を先に（統括 12/7：1行目を公式の意外な事実にする形を2週間ためす）
-    fresh = [s for s in fresh if s["slug"] in SHOP_FACTS] or fresh
     own = [s for s in fresh if not s.get("instagram_shared")]
     return rng.choice(own or fresh)
 
@@ -669,12 +667,19 @@ def opens_by_noon(shop: dict) -> bool:
     return not times or min(times) < 15
 
 
+# 18:30 の自動紹介を出す曜日（月=0）：火・木・土（統括 12/21 案A）
+DINNER_DAYS = (1, 3, 5)
+# 12/9〜13 に事実つきで出した店（天膳・福い・SUBSTANCE・いちろく・五目亭）。featured.json に facts_used が無いときの初め
+FACTS_USED_BEFORE = ("s1dfd4d1a", "sa173db6f", "s514108e2", "s26c0f87c", "s6b9bcc45")
+
+
 def compose(day: date, shops: list[dict], featured: dict, manual: int = 0, used_q: dict[str, str] | None = None) -> list[dict]:
     # 試験用の複製（slug が -gtest で終わる。例：洋食堂の Google 表示テスト）は投稿に出さない。有料にしても PR に選ばない
     shops = [s for s in shops if not s["slug"].endswith("-gtest") and not (s["slug"] in HOLD_UNTIL and day <= HOLD_UNTIL[s["slug"]])]
     rng = random.Random(day.isoformat())
     seen = set(featured.get("seen", []))
     pr_last = featured.get("pr_last", {})
+    facts_used = set(featured.get("facts_used", FACTS_USED_BEFORE))
     gourmet = [s for s in shops if s["category"] == "gourmet" and eligible(s) and open_on(s, day)]
     night = [s for s in shops if s["category"] == "night" and eligible(s) and open_on(s, day)]
     paid_due = sorted(
@@ -699,7 +704,7 @@ def compose(day: date, shops: list[dict], featured: dict, manual: int = 0, used_
         if (s := pick(pool, seen, rng)):
             seen.add(s["slug"]); slots.append((hm, make(s)))
 
-    add("11:30", lunch or gourmet, lunch_text)
+    # 11:30 の自動紹介はやめる（統括 12/21：12/8〜20 の紹介は1本あたり閲覧 15〜20、出来事 110・問い 95。案A）
     if "14:30" not in dropped:
         q = question_text(day, used_q)
         slots.append(("14:30", q))
@@ -708,7 +713,16 @@ def compose(day: date, shops: list[dict], featured: dict, manual: int = 0, used_
     # 16:30 の自動紹介はやめ、19:30 にもう1本の問いを出す（統括 11/23：閲覧のほとんどが問い。16:30 は平均17）。有料の PR だけは 16:30 に残す
     if "16:30" not in dropped and paid_due:
         s = paid_due[0]; pr_last[s["slug"]] = day.isoformat(); slots.append(("16:30", pr_text(s)))
-    add("18:30", dinner, dinner_text)
+    # 18:30 の「今夜の一軒目」は火・木・土だけ（統括 12/21 案A）。事実帳の店は、紹介済みでも事実つきでまだ出していなければ先に出す
+    if day.weekday() in DINNER_DAYS and "18:30" not in dropped:
+        cand = [x for x in dinner if x["slug"] in SHOP_FACTS and x["slug"] not in facts_used]
+        if cand:
+            s = rng.choice([x for x in cand if not x.get("instagram_shared")] or cand)
+            seen.add(s["slug"]); facts_used.add(s["slug"]); slots.append(("18:30", dinner_text(s)))
+        elif (s := pick(dinner, seen, rng)):
+            seen.add(s["slug"]); slots.append(("18:30", dinner_text(s)))
+            if s["slug"] in SHOP_FACTS:
+                facts_used.add(s["slug"])
     q2 = question_text(day + timedelta(days=500), used_q)   # 14:30 とは別の問い（回す位置をずらす）
     slots.append(("19:30", q2))
     if used_q is not None:
@@ -717,6 +731,7 @@ def compose(day: date, shops: list[dict], featured: dict, manual: int = 0, used_
 
     featured["seen"] = sorted(seen)
     featured["pr_last"] = pr_last
+    featured["facts_used"] = sorted(facts_used)
     items = []
     for hm, text in slots:
         at = datetime.fromisoformat(f"{day.isoformat()}T{hm}:00").replace(tzinfo=TZ)
