@@ -89,7 +89,9 @@
     const io = new IntersectionObserver((es) => {
       if (es.some((e) => e.isIntersecting)) { io.disconnect(); fetchGoogle(slug, box); }
     });
-    io.observe(box);
+    // 星の欄は空のあいだ CSS（.g-block:empty）で display:none になり、それ自体を見張っても画面に入らない。
+    // 11/16〜12/28 はこのせいで星がまったく出ていなかったので、まわりのお店の欄を見張る
+    io.observe(box.parentElement || box);
   }
   async function fetchGoogle(slug, box) {
     try {

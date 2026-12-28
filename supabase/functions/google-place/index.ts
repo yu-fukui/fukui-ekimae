@@ -47,7 +47,11 @@ Deno.serve(async (req) => {
   const r = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(id)}`, {
     headers: { "X-Goog-Api-Key": key, "X-Goog-FieldMask": "rating,userRatingCount" },
   });
-  if (!r.ok) return json({ error: `Google がエラーを返しました（${r.status}）` }, 502);
+  if (!r.ok) {
+    // 理由（キーの制限・API が無効・請求など）は Supabase のログにだけ残す。画面には出さない
+    console.error("google-place", r.status, (await r.text().catch(() => "")).slice(0, 500));
+    return json({ error: `Google がエラーを返しました（${r.status}）` }, 502);
+  }
   const p = await r.json();
   return json({ rating: p.rating ?? null, count: p.userRatingCount ?? 0 });
 });
